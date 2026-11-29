@@ -1,0 +1,73 @@
+name: Windows native source checks
+on:
+  workflow_dispatch:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-source-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-native:
+    if: github.repository == 'GrillerGeek/RobeyVoiceWindows'
+    runs-on: windows-2022
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CARGO_TERM_COLOR: never
+      RUST_BACKTRACE: "0"
+      CMAKE_GENERATOR: Visual Studio 17 2022
+      CMAKE_GENERATOR_PLATFORM: x64
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+      - name: Set up Rust validation tools
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw "Rust setup failed" }
+          rustup default stable
+          if ($LASTEXITCODE -ne 0) { throw "Rust selection failed" }
+      - uses: humbletim/install-vulkan-sdk@30ba978f977e81b72d091fc8888feb1fb26f9aff # v1.2
+        with:
+          version: 1.4.309.0
+          cache: false
+      - name: Verify native compiler prerequisites
+        run: |
+          cmake --version
+          if ($LASTEXITCODE -ne 0) { throw "CMake unavailable" }
+          if (-not (Test-Path "$env:VULKAN_SDK/Bin/glslc.exe")) { throw "Vulkan compiler unavailable" }
+          & "$env:VULKAN_SDK/Bin/glslc.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "Vulkan compiler failed" }
+          vcpkg install spirv-headers:x64-windows
+          if ($LASTEXITCODE -ne 0) { throw "SPIRV-Headers setup failed" }
+          $prefix = "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows" -replace '\\', '/'
+          if (-not (Get-ChildItem "$prefix/share" -Filter '*spirv*config.cmake' -Recurse)) { throw "SPIRV-Headers CMake config missing" }
+          $combined = if ($env:CMAKE_PREFIX_PATH) { "$prefix;$env:CMAKE_PREFIX_PATH" } else { $prefix }
+          Add-Content $env:GITHUB_ENV "CMAKE_PREFIX_PATH=$combined"
+      - name: Build locked frontend assets and verify tracked resource
+        run: |
+          if ($env:TAURI_CONFIG) { throw "Configuration overrides are forbidden" }
+          $vad = 'src-tauri/resources/models/silero-vad-v6.2-F32.gguf'
+          git ls-files --error-unmatch -- $vad | Out-Null
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash $vad -Algorithm SHA256).Hash.ToLowerInvariant() -ne '0d871a800c420fdd5d1b17a3aea4296d1c39608f0ff4a9295eb76457eb1c88e6') { throw "Tracked resource changed" }
+          bun install --frozen-lockfile --ignore-scripts
+          if ($LASTEXITCODE -ne 0) { throw "Frozen install failed" }
+          bun run build
+          if ($LASTEXITCODE -ne 0) { throw "Frontend build failed" }
+      - name: Check native library without launching the application
+        run: |
+          cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+          if ($LASTEXITCODE -ne 0) { throw "Rust formatting failed" }
+          cargo check --manifest-path src-tauri/Cargo.toml --lib --release --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw "Native library check failed" }
+          cargo clippy --manifest-path src-tauri/Cargo.toml --lib --release --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw "Native library clippy failed" }

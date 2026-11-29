@@ -33,6 +33,9 @@ jobs:
           bun run check:model-languages
           bun run check:catalog
           bun run test:keyboard
+          bun run test:i18n
+          bun run test:nix-deps
+          bun run check:nix-deps
           node --test tests/robey-voice-config.test.mjs tests/robey-isolation.test.mjs
           bun src/components/update-checker/portableInstaller.test.ts
           bun src/components/settings/history/clipboard.test.ts
