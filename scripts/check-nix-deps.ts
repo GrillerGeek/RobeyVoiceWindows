@@ -30,11 +30,16 @@ const lockFile = join(root, "bun.lock");
 const hashFile = join(nixDir, "bun-lock-hash");
 const nixFile = join(nixDir, "bun.nix");
 
-// Skip on Windows — bun2nix is Nix-only and hangs on Windows CI
-if (process.platform === "win32") process.exit(0);
-
-// No bun.lock — nothing to do
+// No lockfile means no dependency expressions can be generated on either OS.
 if (!existsSync(lockFile)) process.exit(0);
+
+// The registry-only subset can be generated without invoking Nix/bunx on Windows.
+// Unsupported Git/path/custom-registry inputs fail rather than mark stale data current.
+if (process.platform === "win32") {
+  const { syncRegistryNix } = await import("./nix-registry-deps");
+  syncRegistryNix(root);
+  process.exit(0);
+}
 
 // Ensure .nix directory exists
 mkdirSync(nixDir, { recursive: true });
